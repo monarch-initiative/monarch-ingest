@@ -96,13 +96,15 @@ def release(tmp_path):
         "('HP:0001394', 'rdfs:subClassOf', 'HP:0001394'), ('HP:0001394', 'rdfs:subClassOf', 'HP:0001392'),"
         "('HP:0001392', 'rdfs:subClassOf', 'HP:0001392'), ('HP:0001394', 'rdfs:subClassOf', 'UPHENO:1'),"
         "('MP:0000001', 'rdfs:subClassOf', 'UPHENO:1'), ('HP:0001394', 'UPHENO:0000001', 'UBERON:0002107'),"
-        "('HP:0001394', 'rdfs:subClassOf', 'UBERON:0002107')"
+        "('HP:0001394', 'rdfs:subClassOf', 'UBERON:0002107'),"
+        "('CL:0000182', 'rdfs:subClassOf', 'CL:0000000'), ('CL:0000182', 'BFO:0000050', 'UBERON:0002107')"
         ") t(subject_id, predicate_id, object_id)"
     )
     con.execute(
         "CREATE TABLE nodes AS SELECT * FROM (VALUES "
         "('HGNC:870', 'ATP7B', 'biolink:Gene'), ('CL:0000182', 'hepatocyte', 'biolink:Cell'),"
-        "('CHEBI:39501', 'trientine', 'biolink:ChemicalEntity'), ('HP:0001394', 'Cirrhosis', 'x')"
+        "('CHEBI:39501', 'trientine', 'biolink:ChemicalEntity'), ('HP:0001394', 'Cirrhosis', 'x'),"
+        "('CL:0000000', 'cell', 'biolink:Cell')"
         ") t(id, name, category)"
     )
     con.close()
@@ -158,7 +160,8 @@ def test_descriptor_prefixes_match_the_kg(db):
     terms = {r[0] for r in db.execute("SELECT term_id FROM core.descriptor").fetchall()}
     assert terms == {"HGNC:870", "CL:0000182"}
     kg = {r[0] for r in db.execute("SELECT id FROM app.kg_node").fetchall()}
-    assert kg == {"HGNC:870", "CL:0000182", "CHEBI:39501"}
+    # ancestors of mechanism terms too, so their pages have a label
+    assert kg == {"HGNC:870", "CL:0000182", "CL:0000000", "CHEBI:39501"}
 
 
 def test_treatment_agents_and_targets(db):
@@ -202,6 +205,16 @@ def test_hp_closure_keeps_every_ancestor_of_hp_terms_once(db):
         ("HP:0001394", "UBERON:0002107"),
     }
     assert db.execute("SELECT count(*) FROM app.hp_closure").fetchone()[0] == len(pairs)
+
+
+def test_term_closure_has_each_mechanism_term_and_its_ancestors(db):
+    pairs = set(db.execute("SELECT term_id, ancestor_id FROM app.term_closure").fetchall())
+    assert pairs == {
+        ("HGNC:870", "HGNC:870"),
+        ("CL:0000182", "CL:0000182"),
+        ("CL:0000182", "CL:0000000"),
+        ("CL:0000182", "UBERON:0002107"),
+    }
 
 
 def test_genetics_are_causal_or_correlated(db):

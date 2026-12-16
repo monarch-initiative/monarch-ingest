@@ -25,6 +25,8 @@ Schemas:
           kg_disease_gene      the same edges, sorted by disease
           hp_closure           every ancestor of each HP term, as the KG's object_closure has them:
                                subClassOf (HP, UPHENO) and has-phenotype-affecting (UBERON, GO, ...)
+          term_closure         every ancestor of each term on a mechanism, itself included, as the
+                               KG's closure has them: subClassOf and part_of
           kg_node              KG labels for the MONDO/CHEBI/GO/CL/UBERON/HGNC ids dismech uses
 
 Node ids are dismech:<file stem>#<slug of node name>. They are not stable across renames.
@@ -504,8 +506,16 @@ def build_dismech_db(kb, pathographs, kg, out, release: str):
         "ORDER BY ancestor_key, hpo_id"
     )
     con.execute(
+        "CREATE TABLE app.term_closure AS "
+        f"SELECT DISTINCT {_ID_KEY.format(col='ancestor_id')} AS ancestor_key, term_id, ancestor_id FROM ("
+        "  SELECT term_id, term_id AS ancestor_id FROM core.descriptor"
+        "  UNION SELECT c.subject_id, c.object_id FROM kg.closure c"
+        "  SEMI JOIN core.descriptor d ON d.term_id = c.subject_id"
+        ") ORDER BY ancestor_key, term_id"
+    )
+    con.execute(
         "CREATE TABLE app.kg_node AS SELECT id, name, category FROM kg.nodes WHERE id IN ("
-        "  SELECT term_id FROM core.descriptor"
+        "  SELECT ancestor_id FROM app.term_closure"
         "  UNION SELECT unnest(agents).id FROM core.treatment"
         "  UNION SELECT gene_id FROM core.pathograph_gene"
         "  UNION SELECT gene_id FROM core.gene"
@@ -518,6 +528,7 @@ def build_dismech_db(kb, pathographs, kg, out, release: str):
         "kg_gene_disease",
         "kg_disease_gene",
         "hp_closure",
+        "term_closure",
         "kg_node",
     ):
         logger.info(f"app.{table}: {con.execute(f'SELECT count(*) FROM app.{table}').fetchone()[0]} rows")
