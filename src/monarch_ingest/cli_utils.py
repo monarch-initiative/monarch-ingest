@@ -49,6 +49,7 @@ from monarch_ingest.utils.export_utils import export
 
 
 OUTPUT_DIR = "output"
+GENOTYPE_TO_PHENOTYPE = "biolink:GenotypeToPhenotypicFeatureAssociation"
 
 # URLs for model files from monarch-app
 MODEL_YAML_URL = "https://raw.githubusercontent.com/monarch-initiative/monarch-app/main/backend/src/monarch_py/datamodels/model.yaml"
@@ -757,9 +758,13 @@ def apply_information_content(
     like `prepare_solr`, before the parallel post-merge stages so it takes the
     write lock while every other stage can still open the duckdb read-only.
 
-    Closure predicate (rdfs:subClassOf) and the has_phenotype Gene/Disease
-    associations are koza's defaults; passed explicitly here so the Monarch
-    contract is visible at the call site and independent of koza's defaults.
+    `closure_size` covers every entity with has_phenotype associations (genes,
+    diseases, genotypes and anything else), so the API can search any of them
+    (monarch-app#1498). `information_content` comes from the closure alone, so
+    widening the associations doesn't change it. The closure predicate
+    (rdfs:subClassOf) and the unfiltered association categories match koza's
+    defaults; they're passed explicitly so the Monarch contract is visible at
+    the call site and independent of koza's defaults.
     """
     database_path = Path(output_dir) / f"{name}.duckdb"
     logger = get_logger()
@@ -768,10 +773,7 @@ def apply_information_content(
         InformationContentConfig(
             database_path=database_path,
             closure_predicates=["rdfs:subClassOf"],
-            association_categories=[
-                "biolink:GeneToPhenotypicFeatureAssociation",
-                "biolink:DiseaseToPhenotypicFeatureAssociation",
-            ],
+            association_categories=None,
             association_predicate="biolink:has_phenotype",
             include_negated=False,
         )
@@ -806,23 +808,36 @@ def search_annotation_corpora() -> list:
     """Annotation corpora the Monarch API's phenotype search needs beyond the Exomiser comparison
     corpora pheno_comparisons builds (mondo_hp, mgi_mp, zfin_zp): one per remaining search group.
 
-    Gene-to-phenotype edges only. A handful of HGNC -> HP edges carry the disease-to-phenotype
-    category instead (monarch-app#1490); they're left out until that is fixed upstream.
+    The gene corpora use gene-to-phenotype edges only. A handful of HGNC -> HP edges carry the
+    disease-to-phenotype category instead (monarch-app#1490); they're left out until that is fixed
+    upstream.
+
+    The genotype corpora (monarch-app#1498) use genotype-to-phenotype edges only, so a genotype
+    corpus and a gene corpus can share a subject prefix (MGI, ZFIN, RGD) without mixing. MMRRC
+    strains are genotypes under their own prefix.
+
+    The API must pick a corpus by search group, not by prefix, before a KG with these corpora
+    is served: an older API picks the first corpus that matches a prefix, which for MGI is now
+    mgi_genotype_mp.
     """
     from pheno_comparisons.spec import GENE_TO_PHENOTYPE, Corpus
 
     return [
         Corpus(
             key=key,
-            categories=[GENE_TO_PHENOTYPE],
+            categories=[category],
             subject_prefixes=[subject_prefix],
             object_prefixes=[object_prefix],
             description=description,
         )
-        for key, description, subject_prefix, object_prefix in (
-            ("hgnc_hp", "human genes (HGNC) -> HP", "HGNC", "HP"),
-            ("rgd_mp", "rat genes (RGD) -> MP", "RGD", "MP"),
-            ("wb_wbphenotype", "C. elegans genes (WB) -> WBPhenotype", "WB", "WBPhenotype"),
+        for key, description, category, subject_prefix, object_prefix in (
+            ("hgnc_hp", "human genes (HGNC) -> HP", GENE_TO_PHENOTYPE, "HGNC", "HP"),
+            ("rgd_mp", "rat genes (RGD) -> MP", GENE_TO_PHENOTYPE, "RGD", "MP"),
+            ("wb_wbphenotype", "C. elegans genes (WB) -> WBPhenotype", GENE_TO_PHENOTYPE, "WB", "WBPhenotype"),
+            ("mgi_genotype_mp", "mouse genotypes (MGI) -> MP", GENOTYPE_TO_PHENOTYPE, "MGI", "MP"),
+            ("mmrrc_mp", "mouse strains (MMRRC) -> MP", GENOTYPE_TO_PHENOTYPE, "MMRRC", "MP"),
+            ("zfin_genotype_zp", "zebrafish genotypes (ZFIN) -> ZP", GENOTYPE_TO_PHENOTYPE, "ZFIN", "ZP"),
+            ("rgd_genotype_mp", "rat genotypes (RGD) -> MP", GENOTYPE_TO_PHENOTYPE, "RGD", "MP"),
         )
     ]
 
