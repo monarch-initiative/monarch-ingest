@@ -9,6 +9,7 @@ from monarch_ingest.cli_utils import apply_information_content, build_pheno_comp
 
 GENE = "biolink:GeneToPhenotypicFeatureAssociation"
 DISEASE = "biolink:DiseaseToPhenotypicFeatureAssociation"
+GENOTYPE = "biolink:GenotypeToPhenotypicFeatureAssociation"
 # term -> direct superclasses; UPHENO:X groups HP:1, MP:1 and ZP:1
 PARENTS = {
     "HP:1": ["HP:0000118", "UPHENO:X"],
@@ -33,6 +34,8 @@ EDGES = (
     + [("HGNC:1", "HP:1", GENE), ("HGNC:2", "HP:2", GENE)]
     + [("RGD:1", "MP:1", GENE)]
     + [("WB:1", "WBPhenotype:1", GENE)]  # every search group needs annotations, or the stage fails
+    + [("MGI:10", "MP:1", GENOTYPE), ("MMRRC:1", "MP:2", GENOTYPE), ("ZFIN:10", "ZP:1", GENOTYPE)]
+    + [("RGD:10", "MP:1", GENOTYPE)]
 )
 
 
@@ -56,8 +59,10 @@ def output_dir(tmp_path, monkeypatch):
     for t in PARENTS:
         for a in _ancestors(t):
             con.execute("INSERT INTO closure VALUES (?, 'rdfs:subClassOf', ?)", [t, a])
-    con.execute("""CREATE TABLE edges (id VARCHAR, subject VARCHAR, predicate VARCHAR, object VARCHAR,
-           category VARCHAR, negated VARCHAR)""")
+    con.execute(
+        """CREATE TABLE edges (id VARCHAR, subject VARCHAR, predicate VARCHAR, object VARCHAR,
+           category VARCHAR, negated VARCHAR)"""
+    )
     for i, (s, o, cat) in enumerate(EDGES):
         con.execute("INSERT INTO edges VALUES (?, ?, 'biolink:has_phenotype', ?, ?, 'False')", [f"e{i}", s, o, cat])
     con.execute("CREATE TABLE nodes (id VARCHAR, name VARCHAR)")
@@ -71,9 +76,23 @@ def test_information_content_then_pheno_comparisons(output_dir):
     con = duckdb.connect(str(output_dir / "monarch-kg.duckdb"), read_only=True)
     tables = {r[0] for r in con.execute("SHOW TABLES").fetchall()}
     corpora = {r[0] for r in con.execute("SELECT corpus FROM pheno_comparison_corpora").fetchall()}
+    sized = {r[0] for r in con.execute("SELECT entity FROM closure_size").fetchall()}
     con.close()
     assert {"information_content", "closure_size", "annotation_information_content"} <= tables
-    assert corpora == {"mondo_hp", "mgi_mp", "zfin_zp", "hgnc_hp", "rgd_mp", "wb_wbphenotype"}
+    assert corpora == {
+        "mondo_hp",
+        "mgi_mp",
+        "zfin_zp",
+        "hgnc_hp",
+        "rgd_mp",
+        "wb_wbphenotype",
+        "mgi_genotype_mp",
+        "mmrrc_mp",
+        "zfin_genotype_zp",
+        "rgd_genotype_mp",
+    }
+    # closure_size covers every subject with phenotypes, genotypes included (monarch-app#1498)
+    assert {"MGI:10", "MMRRC:1", "ZFIN:10", "RGD:10"} <= sized
 
     build_pheno_comparisons("2026-10-07", output_dir=str(output_dir), metadata_dir="no-such-dir", threads=1)
     tarballs = sorted(p.name for p in (output_dir / "pheno-comparisons").iterdir())
